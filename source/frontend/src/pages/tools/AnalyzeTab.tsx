@@ -17,9 +17,11 @@ interface AnalyzeTabProps {
   /** 从榜单风向书行带来的对标书（元数据直拆，无需手动导入） */
   rankBook?: RankAnalyzeTarget | null;
   onClearRankBook?: () => void;
+  /** 存库成功后跳转到资料库 Tab（继续创意工坊链路） */
+  onGoLibrary?: () => void;
 }
 
-export default function AnalyzeTab({ books, selectedBookId = '', rankBook = null, onClearRankBook }: AnalyzeTabProps) {
+export default function AnalyzeTab({ books, selectedBookId = '', rankBook = null, onClearRankBook, onGoLibrary }: AnalyzeTabProps) {
   const { requireAuth } = useContext(AuthContext);
 
   const [analyzeInput, setAnalyzeInput] = useState('');
@@ -242,7 +244,12 @@ export default function AnalyzeTab({ books, selectedBookId = '', rankBook = null
 
   async function handleSaveToLibrary() {
     const id = await ensureSavedAnalysis();
-    if (id) alert('已存入资料库·拆书档案。可在工具页「资料库」查看，并到创意工坊做换元创作。');
+    if (!id) return;
+    if (onGoLibrary && confirm('已存入资料库·拆书档案。现在去创意工坊做换元创作？')) {
+      onGoLibrary();
+    } else {
+      alert('已存入资料库·拆书档案。可在工具页「资料库」查看，并到创意工坊做换元创作。');
+    }
   }
 
   return (

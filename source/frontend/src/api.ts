@@ -241,8 +241,6 @@ export const api = {
     request<BookAnalysis>('/library/analyses', { method: 'POST', body: JSON.stringify(data) }),
   getBookAnalysis: (id: string) => request<BookAnalysis>(`/library/analyses/${id}`),
   deleteBookAnalysis: (id: string) => request<{ ok: boolean }>(`/library/analyses/${id}`, { method: 'DELETE' }),
-  analysisToTemplate: (id: string, name?: string) =>
-    request<Template>(`/library/analyses/${id}/to-template`, { method: 'POST', body: JSON.stringify({ name }) }),
   listIdeaCards: () => request<IdeaCard[]>('/library/ideas'),
   generateIdea: (data: { analysis_ids: string[]; brief?: string }) =>
     request<IdeaGenerateResult>('/library/ideas/generate', { method: 'POST', body: JSON.stringify(data) }, undefined, 180000),

@@ -193,6 +193,7 @@ export default function ToolsPage() {
           books={books}
           selectedBookId={selectedBookId}
           rankBook={activeTab === 'analyze' ? pendingRankBook : null}
+          onGoLibrary={() => setActiveTab('library')}
           onClearRankBook={() => setPendingRankBook(null)}
         />
       )}

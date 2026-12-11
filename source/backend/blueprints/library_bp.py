@@ -1,16 +1,15 @@
 """资料库 Blueprint（协同创作链路资产沉淀层）。
 
-工具页「资料库」Tab 的后端，承接 榜单风向 → 拆书分析 → 拆书模板 → 小说创意 → 智驾生成
+工具页「资料库」Tab 的后端，承接 榜单风向 → 拆书分析 → 拆书档案 → 创意工坊 → 智驾生成
 工作流中各环节的产出物：
 
 1. 拆书档案（book_analyses）：拆书分析结果落库，不再"看完即丢"
-2. 拆书模板（templates + source_json）：拆书套路一键生成结构模板，带来源溯源
-3. 创意工坊（idea_cards）：基于拆书模板的差异化再创作（防抄袭：换金手指/人设/世界观/钩子，
-   只沿用节拍结构），生成时输出差异清单自检
-4. 创作包一键建书：创意卡 → 新作品（模板骨架 + 差异清单注入 BookBible，provenance 入
-   metadata.concept_pack），供智驾全程感知创作来源
+2. 创意工坊（idea_cards）：基于一本或多本拆书档案的换元融合再创作（防抄袭：
+   换金手指/人设/世界观/事件，只沿用节拍结构），生成时输出差异清单自检
+3. 创作包一键建书：创意卡 → 新作品（档案骨架 + 换元设定 + 差异清单注入 BookBible，
+   provenance 入 metadata.concept_pack），供智驾全程感知创作来源
 
-使用方：Fanshu 工具页「资料库」Tab、拆书分析 Tab「生成拆书模板」按钮。
+使用方：Fanshu 工具页「资料库」Tab、拆书分析 Tab「存库」按钮。
 """
 from __future__ import annotations
 
@@ -121,9 +120,104 @@ def delete_analysis(analysis_id):
     return jsonify({'ok': True})
 
 
-# ---------------------------------------------------------------------------
-# 拆书档案 → 拆书模板（结构骨架落库，只留套路不留原文）
-# ---------------------------------------------------------------------------
+def _chapter_digest(result: dict, limit: int = 30) -> str:
+    """逐章详拆 → 每章一行「第N章｜功能｜爽点｜钩子」，供换元时逐章对应设计新事件。"""
+    def _s(v, n=46):
+        return (str(v).strip().replace('\n', ' ') if v else '')[:n]
+    lines = []
+    for ch in (result.get('chapter_details') or [])[:limit]:
+        if not isinstance(ch, dict):
+            continue
+        label = _s(ch.get('chapter'), 12) or f'第{len(lines) + 1}章'
+        core = _s(ch.get('conflict')) or _s(ch.get('mission'))
+        payoff = _s(ch.get('payoff'))
+        hook = _s(ch.get('hook') or ch.get('ending'))
+        seg = [label]
+        if core:
+            seg.append(f'功能：{core}')
+        if payoff:
+            seg.append(f'爽点：{payoff}')
+        if hook:
+            seg.append(f'钩子：{hook}')
+        lines.append('｜'.join(seg))
+    if lines:
+        return '\n'.join(lines)
+    for b in (result.get('plot_beats') or [])[:limit]:
+        if not isinstance(b, dict):
+            continue
+        head = _s(b.get('range'), 12) or _s(b.get('function'), 12)
+        ev = _s(b.get('event'), 40)
+        fn = _s(b.get('function'), 20)
+        if head or ev:
+            lines.append(f'{head}｜{fn}' + (f'：{ev}' if ev else ''))
+    return '\n'.join(lines)
+
+
+def _close_truncated(s: str) -> str:
+    """截断修复：补上未闭合的字符串与括号，尽量救回被 max_tokens 截断的 JSON。"""
+    stack, in_str, esc = [], False, False
+    for c in s:
+        if esc:
+            esc = False
+            continue
+        if in_str and c == '\\':
+            esc = True
+            continue
+        if c == '"':
+            in_str = not in_str
+            continue
+        if in_str:
+            continue
+        if c in '{[':
+            stack.append(c)
+        elif c in '}]':
+            if stack:
+                stack.pop()
+    if in_str:
+        s = s.rstrip().rstrip('\\') + '"'
+    s = re.sub(r',\s*$', '', s.rstrip())
+    return s + ''.join('}' if b == '{' else ']' for b in reversed(stack))
+
+
+def _loads_json_lenient(raw: str):
+    """解析模型 JSON 输出：容忍 markdown 围栏、前后杂讯与截断。"""
+    text = re.sub(r'^```(?:json)?\s*|\s*```$', '', (raw or '').strip(), flags=re.M).strip()
+    m = re.search(r'\{.*\}', text, re.S)
+    if m:
+        text = m.group(0)
+    try:
+        return json.loads(text)
+    except Exception:
+        pass
+    try:
+        return json.loads(_close_truncated(text))
+    except Exception:
+        return None
+
+
+# 中文题材标签 → 平台 genre key（建书时从档案 genre_tags 推断）
+_GENRE_LABEL2KEY = {
+    '玄幻': 'fantasy', '仙侠': 'xianxia', '奇幻': 'qihuan', '武侠': 'wuxia',
+    '都市': 'urban', '历史': 'history', '军事': 'military', '游戏': 'game',
+    '体育': 'sports', '科幻': 'scifi', '悬疑': 'mystery', '轻小说': 'light_novel',
+    '现代言情': 'romance', '古代言情': 'ancient_romance', '幻想言情': 'fantasy_romance',
+    '言情': 'romance', '纯爱': 'danmei', '二次元': 'acg', '诸天无限': 'infinite',
+}
+
+
+def _infer_genre_from_analyses(analyses) -> str:
+    for a in analyses:
+        try:
+            result = json.loads(a.result_json or '{}')
+        except Exception:
+            continue
+        for tag in (result.get('genre_tags') or []):
+            t = str(tag)
+            for label, key in _GENRE_LABEL2KEY.items():
+                if label in t or t in label:
+                    return key
+    return 'other'
+
 
 def _build_beat_titles(result: dict) -> list[str]:
     """从拆书结果提炼节拍骨架标题（纯中文、只留套路不留原文表达）。"""
@@ -160,67 +254,12 @@ def _build_beat_titles(result: dict) -> list[str]:
     return titles
 
 
-@library_bp.route('/api/library/analyses/<analysis_id>/to-template', methods=['POST'])
-@login_required
-def analysis_to_template(analysis_id):
-    from app import db, Template, BookAnalysis
-    row = BookAnalysis.query.filter_by(id=analysis_id, user_id=request.current_user_id).first()
-    if not row:
-        return jsonify({'error': '拆书档案不存在'}), 404
-    result = json.loads(row.result_json or '{}')
-    data = request.json or {}
-    name = (data.get('name') or f'{row.title or "拆书"}·拆书模板').strip()[:200]
-
-    # 结构骨架：章节详拆/节拍表/黄金三章 → 章节节点（仅中文套路标题，不含对标书原文）
-    seen, structure = set(), []
-    for t in _build_beat_titles(result):
-        t = t.strip()
-        if not t or t in seen:
-            continue
-        seen.add(t)
-        structure.append({'title': t, 'is_volume': False, 'parent_id': '', 'order_index': len(structure)})
-
-    # 提示词：可复制套路 / 可学点 / 钩子体系 / 节奏（再创作与智驾生成时注入）
-    prompts = {}
-    for src_key, dst_key in (
-        ('replicable_template', 'replicable_template'),
-        ('learnable_points', 'learnable_points'),
-        ('hook_system', 'hook_system'),
-        ('pacing', 'pacing'),
-        ('golden_lines', 'golden_lines'),
-        ('satisfaction_points', 'satisfaction_points'),
-        ('copy_plan', 'copy_plan'),
-    ):
-        txt = _text_from(result.get(src_key))
-        if txt:
-            prompts[dst_key] = txt
-
-    template = Template(
-        name=name,
-        description=f"由拆书档案「{row.title or '未命名'}」生成的结构骨架模板（只含节拍套路，不含原文表达）",
-        genre=data.get('genre') or 'other',
-        book_type='novel',
-        structure_json=json.dumps(structure, ensure_ascii=False),
-        prompts_json=json.dumps(prompts, ensure_ascii=False),
-        source_json=json.dumps({
-            'type': 'teardown',
-            'analysis_id': row.id,
-            'book_title': row.title,
-            'source_label': row.source_label,
-            'platform': row.platform,
-        }, ensure_ascii=False),
-    )
-    db.session.add(template)
-    db.session.commit()
-    return jsonify(template.to_dict()), 201
-
-
 # ---------------------------------------------------------------------------
-# 创意工坊（idea_cards）：基于拆书模板的差异化再创作
+# 创意工坊（idea_cards）：基于拆书档案的差异化再创作
 # ---------------------------------------------------------------------------
 
 _IDEA_SYSTEM_PROMPT = """你是资深网文创意策划师，服务于番茄小说/起点中文网。
-用户正在基于一份「拆书模板」（从对标书提炼的结构骨架）再创作一个全新的小说创意。
+用户正在基于一本或多本「拆书档案」（对标书的完整拆解）做「换元法」再创作，产出一个全新的小说创意。
 
 【换元法原理（必须遵循）】
 换元 = 保留「套路骨架」，整体替换「表现元素」：
@@ -229,11 +268,11 @@ _IDEA_SYSTEM_PROMPT = """你是资深网文创意策划师，服务于番茄小�
    - 金手指换元：换类型与形态（如系统换血脉/职业面板/模拟器）、换获取方式、换代价与限制、换升级路径；
    - 人设换元：换身份、性格、核心欲望、人物关系网；
    - 世界观换元：换时代、力量体系、社会规则；
-   - 剧情换元：每个节拍的「剧情功能」沿用模板，「具体事件」全部重新设计。
+   - 剧情换元：每个节拍的「剧情功能」沿用档案，「具体事件」全部重新设计。
 3. 校验层：difference_check 逐项对标；任何一项退化为对标书做法，即调整创意直到形成差异。
 
 【防抄袭红线·最高优先级】
-1. 只允许沿用模板的节拍结构/节奏骨架，绝不允许复刻对标书的具体表达。
+1. 只允许沿用档案的节拍结构/节奏骨架，绝不允许复刻对标书的具体表达。
 2. 对标书的书名、人名、专有名词、原文句子一律不得出现在你的输出中。
 3. 你必须在 difference_check 中逐项说明与对标书的差异；若某项无法形成差异，主动调整创意直到形成差异。
 
@@ -253,9 +292,9 @@ _IDEA_SYSTEM_PROMPT = """你是资深网文创意策划师，服务于番茄小�
     },
     "worldview": "世界观设定（100字内，必须与对标书不同）",
     "conflict": "核心冲突与主线走向（100字内）",
-    "plot_design": "剧情设定：主线三幕走向+核心转折点，每段注明对应模板的哪个节拍功能（150字内）",
+    "plot_design": "剧情设定：主线三幕走向+核心转折点，每段注明对应档案的哪个节拍功能（150字内）",
     "chapter_design": [
-      {"beat": "对应模板节拍/章节范围", "function": "沿用的剧情功能", "event": "全新设计的具体事件（不写对标书事件）", "hook": "章尾钩子"}
+      {"beat": "对应档案节拍/章节范围", "function": "沿用的剧情功能", "event": "全新设计的具体事件（不写对标书事件）", "hook": "章尾钩子"}
     ],
     "characters": [{"name": "主角名", "role": "身份", "desc": "人设（必须与对标书不同）"}],
     "opening_hook": "开篇钩子设计（80字内）",
@@ -310,7 +349,13 @@ def generate_idea():
             txt = _text_from(result.get(key))
             if txt:
                 parts.append(f'{label}：{txt[:lim]}')
-        if beats:
+        chars = _text_from(result.get('character_design_analysis') or result.get('characters'))
+        if chars:
+            parts.append(f'人物拆解：{chars[:400]}')
+        digest = _chapter_digest(result)
+        if digest:
+            parts.append('结构骨架·逐章拆解（换元时逐章对应设计新事件）：\n' + digest)
+        elif beats:
             parts.append('结构骨架（节拍）：' + ' / '.join(beats))
         archive_blocks.append('\n'.join(parts))
 
@@ -334,22 +379,14 @@ def generate_idea():
         {'role': 'system', 'content': system_prompt.strip()},
         {'role': 'user', 'content': '请基于以上拆书档案，用换元法再创作一个通过防抄袭红线的全新小说创意。'},
     ]
-    content, error = _call_llm(messages, max_tokens=7000, temperature=0.9,
+    content, error = _call_llm(messages, max_tokens=9000, temperature=0.9,
                                task_type='creation', scene_label='library_idea_generate')
     if error or not content:
         return jsonify({'error': f'AI 生成失败：{error or "空响应"}'}), 500
 
-    raw = re.sub(r'^```(?:json)?\s*|\s*```$', '', content.strip(), flags=re.M)
-    try:
-        payload = json.loads(raw)
-    except Exception:
-        m = re.search(r'\{.*\}', raw, re.S)
-        if not m:
-            return jsonify({'error': 'AI 输出不是合法 JSON，请重试'}), 500
-        try:
-            payload = json.loads(m.group(0))
-        except Exception:
-            return jsonify({'error': 'AI 输出 JSON 解析失败，请重试'}), 500
+    payload = _loads_json_lenient(content)
+    if not payload or not (payload.get('title') or (payload.get('idea') or {}).get('logline')):
+        return jsonify({'error': 'AI 输出解析失败（可能被长度截断），请减少所选档案或重试'}), 500
 
     return jsonify({
         'title': payload.get('title') or '未命名创意',
@@ -485,7 +522,7 @@ def create_book_from_idea(idea_id):
     book = Book(
         user_id=request.current_user_id,
         title=row.title or '未命名创意',
-        genre=(template.genre if template else 'other'),
+        genre=(template.genre if template else '') or _infer_genre_from_analyses(analyses),
         book_type='novel',
         synopsis=logline,
         template_id=row.template_id or '',

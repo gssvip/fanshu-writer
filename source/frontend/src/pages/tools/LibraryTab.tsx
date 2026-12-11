@@ -259,6 +259,33 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
     return r.raw || zhFormatResult(r);
   }
 
+  // 档案骨架版：只带套路与结构、不带原书表达（加载进智驾用，防抄袭+省上下文）
+  function analysisSkeleton(r: any): string {
+    const parts: string[] = [];
+    const one = (v: any, lim = 200) => (typeof v === 'string' ? v : zhLine(v)).replace(/\s+/g, ' ').trim().slice(0, lim);
+    const logline = one(r.logline || r.story_core);
+    if (logline) parts.push(`故事核：${logline}`);
+    const cc = one(r.core_conflict);
+    if (cc) parts.push(`核心矛盾：${cc}`);
+    const gf = one(r.golden_finger, 260);
+    if (gf) parts.push(`金手指：${gf}`);
+    const cd = (r.chapter_details || []).filter((c: any) => c && typeof c === 'object').slice(0, 30);
+    if (cd.length) {
+      parts.push('结构骨架·逐章功能：\n' + cd.map((c: any) =>
+        `${c.chapter || ''}｜${String(c.conflict || c.mission || '').slice(0, 40)}` +
+        `${c.payoff ? `｜爽点：${String(c.payoff).slice(0, 30)}` : ''}` +
+        `${(c.hook || c.ending) ? `｜钩子：${String(c.hook || c.ending).slice(0, 30)}` : ''}`).join('\n'));
+    } else {
+      const beats = (r.plot_beats || r.golden_three || []).filter(Boolean);
+      if (beats.length) parts.push('结构骨架（节拍）：' + beats.map((b: any) => b.range || b.chapter || b.function || b.title || '').filter(Boolean).join(' / '));
+    }
+    const rt = one(r.replicable_template, 500);
+    if (rt) parts.push(`可复用套路：${rt}`);
+    const lp = one(r.learnable_points, 300);
+    if (lp) parts.push(`可学点：${lp}`);
+    return parts.join('\n') || zhLine(r).slice(0, 2000);
+  }
+
   async function openEditor(type: LibType, id: string | null) {
     let init = { title: '', desc: '', source: '', content: '', logline: '', selling: '' };
     if (id && type === 'analysis') {
@@ -342,10 +369,11 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
     if (type === 'analysis') {
       const a = analyses.find(x => x.id === id)!;
       const r = analysisResult || a.result || {};
-      const body = r.raw || zhFormatResult(r);
+      // 手动编辑过内容（raw）的档案按编辑内容注入，其余注入骨架版
+      const body = r.raw ? String(r.raw).slice(0, 4000) : analysisSkeleton(r);
       return {
         title: a.title || '拆书档案',
-        content: `【资料库·拆书档案】${a.title || '未命名档案'}\n${a.source_label ? '来源：' + a.source_label + '\n' : ''}${body}`,
+        content: `【资料库·拆书档案（骨架版）】${a.title || '未命名档案'}\n${a.source_label ? '来源：' + a.source_label + '\n' : ''}${body}`,
       };
     }
     if (type === 'idea') {
