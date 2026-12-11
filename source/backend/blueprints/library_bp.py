@@ -352,8 +352,12 @@ def generate_idea():
         chars = _text_from(result.get('character_design_analysis') or result.get('characters'))
         if chars:
             parts.append(f'人物拆解：{chars[:400]}')
+        raw_txt = str(result.get('raw') or '').strip()
         digest = _chapter_digest(result)
-        if digest:
+        if raw_txt:
+            # 手动录入/编辑过的档案是自由文本，直接注入正文
+            parts.append(f'档案内容（自由文本，请从中提炼可沿用的结构骨架与节奏套路）：\n{raw_txt[:2500]}')
+        elif digest:
             parts.append('结构骨架·逐章拆解（换元时逐章对应设计新事件）：\n' + digest)
         elif beats:
             parts.append('结构骨架（节拍）：' + ' / '.join(beats))

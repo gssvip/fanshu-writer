@@ -174,9 +174,9 @@ def _get_rank_label(rank_scan: dict | None) -> str:
 
 
 def _format_concept_pack(book) -> str:
-    """【协同创作链路】创作包（拆书模板+差异化创意）→ system_prompt 注入块。
+    """【协同创作链路】创作包（拆书档案+换元创意）→ system_prompt 注入块。
 
-    本作品由「榜单风向→拆书分析→拆书模板→小说创意」链路生成时，
+    本作品由「榜单风向→拆书分析→拆书档案→创意工坊」链路生成时，
     把创作来源与差异化红线注入智驾，使其全程感知创意来源、并守住防抄袭底线。
     """
     try:

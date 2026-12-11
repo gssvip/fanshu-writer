@@ -470,7 +470,7 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <strong style={{ fontSize: 14 }}>{a.title || '未命名档案'}</strong>
               {a.source_label && <span style={badgeStyle}>{a.source_label}</span>}
-              <span style={badgeMutedStyle}>{a.mode === 'competitor' ? '对标拆书' : a.mode === 'position' ? '轻拆定位' : '深拆'}</span>
+              <span style={badgeMutedStyle}>{a.mode === 'competitor' ? '对标拆书' : a.mode === 'position' ? '轻拆定位' : a.mode === 'manual' ? '手动录入' : '深拆'}</span>
               <span style={badgeMutedStyle}>{(a.created_at || '').slice(0, 10)}</span>
             </div>
             {a.summary?.logline && (
