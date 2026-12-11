@@ -281,8 +281,9 @@ class IdeaCard(db.Model):
     title = db.Column(db.String(200), default='')          # 创意名
     idea_json = db.Column(db.Text, default='{}')           # 创意内容
     diff_json = db.Column(db.Text, default='[]')           # 差异清单（防抄袭自检）
-    template_id = db.Column(db.String(36), default='')     # 来源拆书模板
-    analysis_id = db.Column(db.String(36), default='')     # 来源拆书档案（可空）
+    template_id = db.Column(db.String(36), default='')     # 来源拆书模板（历史字段，已并入档案）
+    analysis_id = db.Column(db.String(36), default='')     # 来源拆书档案（单本，兼容旧数据）
+    analysis_ids = db.Column(db.Text, default='[]')        # 来源拆书档案（多本融合）
     source_label = db.Column(db.String(300), default='')   # 来源标签（对标书/榜单）
     book_id = db.Column(db.String(36), default='')         # 送去智驾后关联的作品
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
@@ -293,6 +294,7 @@ class IdeaCard(db.Model):
             'idea': json.loads(self.idea_json or '{}'),
             'diff': json.loads(self.diff_json or '[]'),
             'template_id': self.template_id, 'analysis_id': self.analysis_id,
+            'analysis_ids': json.loads(self.analysis_ids or '[]') or ([self.analysis_id] if self.analysis_id else []),
             'source_label': self.source_label, 'book_id': self.book_id,
             'created_at': self.created_at.isoformat() if self.created_at else None,
         }

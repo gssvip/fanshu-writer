@@ -11,9 +11,9 @@ import RankingsTab, { type RankContext, type RankAnalyzeTarget } from './tools/R
 
 type ToolTab = 'library' | 'skills' | 'analyze' | 'rankings';
 
-// 资料库 = 协同创作链路（榜单风向→拆书分析→拆书模板→小说创意→智驾生成）的资产沉淀层
+// 资料库 = 协同创作链路（榜单风向→拆书分析→拆书档案→创意工坊→智驾生成）的资产沉淀层
 const TOOL_TABS: { key: ToolTab; label: string; icon: string; desc: string }[] = [
-  { key: 'library', label: '资料库', icon: 'book', desc: '拆书模板·档案·创意工坊' },
+  { key: 'library', label: '资料库', icon: 'book', desc: '拆书档案·创意工坊' },
   { key: 'skills', label: '技能包', icon: 'package', desc: '15+题材工作流套件' },
   { key: 'analyze', label: '拆书分析', icon: 'bar-chart', desc: '导入文件分析提炼方法论' },
   { key: 'rankings', label: '榜单风向', icon: 'trending-up', desc: '各平台排行榜趋势洞察' },

@@ -2,11 +2,11 @@ import { useState, useEffect, useContext } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../api';
 import { AuthContext } from '../../App';
-import type { BookAnalysis, IdeaCard, IdeaGenerateResult, LibraryNote, Template } from '../../types';
+import type { BookAnalysis, IdeaCard, IdeaGenerateResult, LibraryNote } from '../../types';
 import Icon from '../../components/Icon';
 
-// 资料库：协同创作链路（榜单风向→拆书分析→拆书模板→小说创意→智驾生成）的资产沉淀层。
-// 四个分区：拆书模板 / 拆书档案 / 创意工坊 / 素材笔记（规划中）。
+// 资料库：协同创作链路（榜单风向→拆书分析→拆书档案→创意工坊→智驾生成）的资产沉淀层。
+// 三个分区：拆书档案 / 创意工坊 / 素材笔记。
 
 const sectionStyle: React.CSSProperties = { marginTop: 28 };
 const sectionHeadStyle: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, flexWrap: 'wrap' };
@@ -46,14 +46,13 @@ const modalStyle: React.CSSProperties = {
   overflowY: 'auto', boxSizing: 'border-box', margin: '0 auto',
 };
 
-type LibType = 'template' | 'analysis' | 'idea' | 'note';
+type LibType = 'analysis' | 'idea' | 'note';
 
 export default function LibraryTab({ selectedBookId }: { selectedBookId: string }) {
   const { requireAuth } = useContext(AuthContext);
   const navigate = useNavigate();
 
   const [error, setError] = useState('');
-  const [templates, setTemplates] = useState<Template[]>([]);
   const [analyses, setAnalyses] = useState<BookAnalysis[]>([]);
   const [ideas, setIdeas] = useState<IdeaCard[]>([]);
   const [notes, setNotes] = useState<LibraryNote[]>([]);
@@ -73,10 +72,9 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
     return () => clearTimeout(t);
   }, [toast]);
 
-  // 创意工坊生成器
+  // 创意工坊生成器（多档案融合）
   const [genOpen, setGenOpen] = useState(false);
-  const [genTemplateId, setGenTemplateId] = useState('');
-  const [genAnalysisId, setGenAnalysisId] = useState('');
+  const [genAnalysisIds, setGenAnalysisIds] = useState<string[]>([]);
   const [genBrief, setGenBrief] = useState('');
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState('');
@@ -86,9 +84,8 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
   function reload() {
-    Promise.all([api.listTemplates(), api.listBookAnalyses(), api.listIdeaCards(), api.listNotes()])
-      .then(([t, a, i, n]) => {
-        setTemplates(t);
+    Promise.all([api.listBookAnalyses(), api.listIdeaCards(), api.listNotes()])
+      .then(([a, i, n]) => {
         setAnalyses(a);
         setIdeas(i);
         setNotes(n);
@@ -99,50 +96,7 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
 
   useEffect(() => { reload(); }, []);
 
-  // 拆书模板：用户模板（含拆书生成的模板）
-  const myTemplates = templates.filter(t => !t.is_builtin);
-
-  function templateSourceLabel(t: Template): string {
-    const src = t.source || {};
-    if (src.type === 'teardown') {
-      return src.source_label || (src.book_title ? `来自《${src.book_title}》拆书` : '拆书生成');
-    }
-    return '';
-  }
-
-  // ---- 拆书模板操作 ----
-  async function createBookFromTemplate(t: Template) {
-    const ok = await requireAuth();
-    if (!ok) return;
-    const title = prompt('给新书起个名字：', `${t.name.replace(/·?拆书模板$/, '')}·新作`);
-    if (!title?.trim()) return;
-    setBusyKey(t.id);
-    try {
-      const book = await api.createBook({ title: title.trim(), genre: t.genre, book_type: t.book_type, template_id: t.id, synopsis: '' });
-      navigate(`/write?book=${book.id}`);
-    } catch (e: any) {
-      alert('建书失败: ' + e.message);
-      setBusyKey('');
-    }
-  }
-
   // ---- 拆书档案操作 ----
-  async function handleAnalysisToTemplate(a: BookAnalysis) {
-    const ok = await requireAuth();
-    if (!ok) return;
-    const name = prompt('拆书模板名称：', `${a.title || '拆书'}·拆书模板`);
-    if (name === null) return;
-    setBusyKey(a.id);
-    try {
-      const t = await api.analysisToTemplate(a.id, name.trim() || undefined);
-      alert(`已生成拆书模板：${t.name}\n可在「拆书模板」分区查看，或在新建作品时选用。`);
-      reload();
-    } catch (e: any) {
-      alert('生成失败: ' + e.message);
-    }
-    setBusyKey('');
-  }
-
   async function handleDeleteAnalysis(a: BookAnalysis) {
     const ok = await requireAuth();
     if (!ok) return;
@@ -155,21 +109,9 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
     }
   }
 
-  async function handleDeleteTemplate(t: Template) {
-    const ok = await requireAuth();
-    if (!ok) return;
-    if (!confirm(`确定删除拆书模板「${t.name}」？`)) return;
-    try {
-      await api.deleteTemplate(t.id);
-      reload();
-    } catch (e: any) {
-      alert('删除失败: ' + e.message);
-    }
-  }
-
-  // ---- 创意工坊（P2：模板差异化再创作 + 防抄袭自检）----
+  // ---- 创意工坊（档案换元再创作 + 防抄袭自检）----
   async function handleGenerateIdea() {
-    if (!genTemplateId && !genAnalysisId) { setGenError('请至少选择一个拆书模板或拆书档案'); return; }
+    if (genAnalysisIds.length === 0) { setGenError('请至少选择一本拆书档案'); return; }
     const ok = await requireAuth();
     if (!ok) return;
     setGenerating(true);
@@ -177,8 +119,7 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
     setGenResult(null);
     try {
       const res = await api.generateIdea({
-        template_id: genTemplateId,
-        analysis_id: genAnalysisId || undefined,
+        analysis_ids: genAnalysisIds,
         brief: genBrief.trim() || undefined,
       });
       setGenResult(res);
@@ -198,8 +139,7 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
         title: genResult.title,
         idea: genResult.idea,
         diff: genResult.diff,
-        template_id: genTemplateId,
-        analysis_id: genAnalysisId,
+        analysis_ids: genResult.analysis_ids || genAnalysisIds,
         source_label: genResult.source_label,
       });
       if (goDrive) {
@@ -243,9 +183,8 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
     }
   }
 
-  // ---- 分区通用：新建 / 编辑 / 加载 ----
+  // ---- 分区通用：新建 / 加载 ----
   function itemsOf(type: LibType): { id: string; label: string }[] {
-    if (type === 'template') return myTemplates.map(t => ({ id: t.id, label: t.name }));
     if (type === 'analysis') return analyses.map(a => ({ id: a.id, label: a.title || '未命名档案' }));
     if (type === 'idea') return ideas.map(c => ({ id: c.id, label: c.title }));
     return notes.map(n => ({ id: n.id, label: n.title || '未命名笔记' }));
@@ -322,10 +261,7 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
 
   async function openEditor(type: LibType, id: string | null) {
     let init = { title: '', desc: '', source: '', content: '', logline: '', selling: '' };
-    if (id && type === 'template') {
-      const t = templates.find(x => x.id === id)!;
-      init = { title: t.name, desc: t.description || '', content: (t.structure || []).map(s => s.title).join('\n'), source: '', logline: '', selling: '' };
-    } else if (id && type === 'analysis') {
+    if (id && type === 'analysis') {
       const a = analyses.find(x => x.id === id)!;
       let content = '';
       try {
@@ -343,10 +279,9 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
     setEditor({ type, id, ...init });
   }
 
-  // 打开创意工坊生成器并预选模板/档案（换元法再创作入口）
-  function openGenerator(preset: { templateId?: string; analysisId?: string }) {
-    setGenTemplateId(preset.templateId || '');
-    setGenAnalysisId(preset.analysisId || '');
+  // 打开创意工坊生成器并预选档案（换元法再创作入口）
+  function openGenerator(presetAnalysisId?: string) {
+    setGenAnalysisIds(presetAnalysisId ? [presetAnalysisId] : []);
     setGenOpen(true);
     setGenError('');
     setCollapsed(p => ({ ...p, idea: false }));
@@ -372,15 +307,7 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
     if (!ok) return;
     setEditorSaving(true);
     try {
-      if (editor.type === 'template') {
-        const structure = editor.content.split('\n').map(s => s.trim()).filter(Boolean)
-          .map((title, i) => ({ title, is_volume: false, parent_id: '', order_index: i }));
-        if (editor.id) {
-          await api.updateTemplate(editor.id, { name: editor.title.trim(), description: editor.desc, structure });
-        } else {
-          await api.createTemplate({ name: editor.title.trim(), description: editor.desc, genre: 'other', book_type: 'novel', structure });
-        }
-      } else if (editor.type === 'analysis') {
+      if (editor.type === 'analysis') {
         if (editor.id) {
           await api.updateBookAnalysis(editor.id, { title: editor.title.trim(), source_label: editor.source, content: editor.content });
         } else {
@@ -412,17 +339,6 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
 
   // ---- 加载：把条目内容送进所选作品的智驾会话 ----
   function loadContent(type: LibType, id: string, analysisResult?: any): { title: string; content: string } {
-    if (type === 'template') {
-      const t = templates.find(x => x.id === id)!;
-      const beats = (t.structure || []).map((s, i) => `${i + 1}. ${s.title}`).join('\n');
-      const promText = Object.entries(t.prompts || {})
-        .map(([k, v]) => `${ZH_KEYS[k] || k}：${zhLine(v, '')}`)
-        .filter(Boolean).join('\n');
-      return {
-        title: t.name,
-        content: `【资料库·拆书模板】${t.name}\n${t.description ? t.description + '\n' : ''}节拍结构：\n${beats}${promText ? '\n\n套路要点：\n' + promText : ''}`,
-      };
-    }
     if (type === 'analysis') {
       const a = analyses.find(x => x.id === id)!;
       const r = analysisResult || a.result || {};
@@ -495,10 +411,6 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
     );
   }
 
-  function tplName(id: string): string {
-    return templates.find(t => t.id === id)?.name || '自定义模板';
-  }
-
   function ideaRiskBadge(risk: string) {
     const map: Record<string, { label: string; style: React.CSSProperties }> = {
       low: { label: '抄袭风险低', style: { ...badgeStyle, background: 'rgba(46,184,92,0.14)', color: '#2eb85c' } },
@@ -509,8 +421,6 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
     return <span style={m.style}>{m.label}</span>;
   }
 
-  const genTpl = templates.find(t => t.id === genTemplateId);
-
   return (
     <div className="tool-panel">
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -519,45 +429,6 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
         </h2>
       </div>
       {error && <div className="error-msg" style={{ marginTop: 10 }}>{error}</div>}
-
-      {/* ===== 拆书模板 ===== */}
-      <section style={sectionStyle}>
-        <div style={sectionHeadStyle}>
-          <strong style={{ fontSize: 15 }}>拆书模板</strong>
-          <span style={badgeMutedStyle}>{myTemplates.length} 个</span>
-          {sectionActions('template')}
-        </div>
-        {!collapsed.template && myTemplates.map(t => {
-          const srcLabel = templateSourceLabel(t);
-          return (
-            <div key={t.id} style={cardStyle} title="双击编辑" onDoubleClick={() => openEditor('template', t.id)}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <strong style={{ fontSize: 14 }}>{t.name}</strong>
-                {srcLabel && <span style={badgeStyle}>{srcLabel}</span>}
-                <span style={badgeMutedStyle}>{(t.structure || []).length} 个节拍节点</span>
-              </div>
-              {t.description && (
-                <div style={{ fontSize: 12, color: 'var(--text-secondary, #888)', margin: '6px 0 10px' }}>{t.description}</div>
-              )}
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'nowrap' }} onDoubleClick={e => e.stopPropagation()}>
-                <button style={{ ...btnStyle, flex: 1, textAlign: 'center' }} disabled={busyKey === t.id} onClick={() => createBookFromTemplate(t)}>
-                  建书开写
-                </button>
-                <button style={{ ...btnStyle, flex: 1, textAlign: 'center' }} onClick={() => openGenerator({ templateId: t.id })}>
-                  换元创意
-                </button>
-                <button
-                  style={{ ...iconBtnStyle, flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                  title="删除"
-                  onClick={e => { e.stopPropagation(); handleDeleteTemplate(t); }}
-                >
-                  <Icon name="trash" size={14} />
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </section>
 
       {/* ===== 拆书档案 ===== */}
       <section style={sectionStyle}>
@@ -579,15 +450,15 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
                 {a.summary.logline}
               </div>
             )}
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }} onDoubleClick={e => e.stopPropagation()}>
-              <button style={btnPrimaryStyle} disabled={busyKey === a.id} onClick={() => handleAnalysisToTemplate(a)}>
-                生成拆书模板
-              </button>
-              <button style={btnStyle} onClick={() => openGenerator({ analysisId: a.id })}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'nowrap' }} onDoubleClick={e => e.stopPropagation()}>
+              <button style={{ ...btnPrimaryStyle, flex: 1, textAlign: 'center' }} onClick={() => openGenerator(a.id)}>
                 换元创意
               </button>
+              <button style={{ ...btnStyle, flex: 1, textAlign: 'center' }} disabled={busyKey === 'load'} onClick={() => handleLoad('analysis', a.id)}>
+                加载
+              </button>
               <button
-                style={{ ...iconBtnStyle, padding: '3px 6px' }}
+                style={{ ...iconBtnStyle, flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                 title="删除"
                 onClick={e => { e.stopPropagation(); handleDeleteAnalysis(a); }}
               >
@@ -611,21 +482,25 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
             <div style={modalStyle} onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
             <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 10 }}>生成小说创意（含差异清单）</div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
-              <label style={{ fontSize: 12 }}>
-                拆书模板（与档案至少选一）
-                <select style={{ ...fieldStyle, marginTop: 4 }} value={genTemplateId} onChange={e => setGenTemplateId(e.target.value)}>
-                  <option value="">选择模板…</option>
-                  {myTemplates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-                </select>
-              </label>
-              <label style={{ fontSize: 12 }}>
-                对标拆书档案（可选）
-                <select style={{ ...fieldStyle, marginTop: 4 }} value={genAnalysisId} onChange={e => setGenAnalysisId(e.target.value)}>
-                  <option value="">不关联</option>
-                  {analyses.map(a => <option key={a.id} value={a.id}>{a.title || '未命名档案'}</option>)}
-                </select>
-              </label>
+            <div style={{ fontSize: 12, marginBottom: 4 }}>拆书档案（可多选，融合创作）</div>
+            <div style={{
+              maxHeight: 140, overflowY: 'auto', marginBottom: 10,
+              border: '1px solid var(--border, rgba(120,120,130,0.3))', borderRadius: 8, padding: '6px 10px',
+            }}>
+              {analyses.length === 0 && (
+                <div style={{ fontSize: 12, color: 'var(--text-secondary, #888)', padding: '4px 0' }}>暂无拆书档案，请先在「拆书分析」完成拆书并存库</div>
+              )}
+              {analyses.map(a => (
+                <label key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, padding: '5px 0', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={genAnalysisIds.includes(a.id)}
+                    onChange={e => setGenAnalysisIds(prev => e.target.checked ? [...prev, a.id] : prev.filter(x => x !== a.id))}
+                  />
+                  {a.title || '未命名档案'}
+                  {a.source_label && <span style={{ ...badgeMutedStyle, fontSize: 10 }}>{a.source_label}</span>}
+                </label>
+              ))}
             </div>
             <label style={{ fontSize: 12, display: 'flex', flexDirection: 'column', marginTop: 10, flex: genResult ? undefined : 1, minHeight: 120 }}>
               你的创作方向（可选）
@@ -726,7 +601,6 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
                 {generating ? '生成中…（约1分钟）' : '生成创意（含差异清单）'}
               </button>
               <button style={btnStyle} onClick={() => setGenOpen(false)}>关闭</button>
-              {genTpl && <span style={{ ...badgeMutedStyle, alignSelf: 'center' }}>结构骨架来自「{genTpl.name}」</span>}
             </div>
             </div>
             </div>
@@ -738,7 +612,6 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <strong style={{ fontSize: 14 }}>{card.title}</strong>
               {card.source_label && <span style={badgeStyle}>{card.source_label}</span>}
-              <span style={badgeMutedStyle}>骨架：{tplName(card.template_id)}</span>
               <span style={badgeMutedStyle}>{(card.created_at || '').slice(0, 10)}</span>
               {card.book_id
                 ? <span style={{ ...badgeStyle, background: 'rgba(46,184,92,0.14)', color: '#2eb85c' }}>已建书</span>
@@ -840,24 +713,12 @@ export default function LibraryTab({ selectedBookId }: { selectedBookId: string 
           <div style={modalStyle} onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
             <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 10 }}>
-              {editor.id ? '编辑' : '新建'}{{ template: '拆书模板', analysis: '拆书档案', idea: '创意卡', note: '素材笔记' }[editor.type]}
+              {editor.id ? '编辑' : '新建'}{{ analysis: '拆书档案', idea: '创意卡', note: '素材笔记' }[editor.type]}
             </div>
             <label style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
               标题
               <input style={{ ...fieldStyle, marginTop: 4 }} value={editor.title} onChange={e => setEditor({ ...editor, title: e.target.value })} />
             </label>
-            {editor.type === 'template' && (
-              <>
-                <label style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
-                  简介
-                  <input style={{ ...fieldStyle, marginTop: 4 }} value={editor.desc} onChange={e => setEditor({ ...editor, desc: e.target.value })} />
-                </label>
-                <label style={{ fontSize: 12, display: 'flex', flexDirection: 'column', marginBottom: 8, flex: 1, minHeight: 160 }}>
-                  节拍结构（每行一个节拍）
-                  <textarea style={{ ...fieldStyle, marginTop: 4, flex: 1, resize: 'none' }} value={editor.content} onChange={e => setEditor({ ...editor, content: e.target.value })} />
-                </label>
-              </>
-            )}
             {editor.type === 'analysis' && (
               <>
                 <label style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>

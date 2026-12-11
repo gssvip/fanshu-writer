@@ -510,6 +510,7 @@ export interface IdeaCard {
   idea: IdeaContent;
   diff: IdeaDiffItem[];
   template_id: string; analysis_id: string;
+  analysis_ids?: string[];
   source_label: string; book_id: string;
   created_at: string;
 }
@@ -517,6 +518,7 @@ export interface IdeaCard {
 export interface IdeaGenerateResult {
   title: string; idea: IdeaContent; diff: IdeaDiffItem[];
   plagiarism_risk: string; risk_note: string; source_label: string;
+  analysis_ids?: string[]; analysis_titles?: string[];
 }
 
 // 资料库·素材笔记

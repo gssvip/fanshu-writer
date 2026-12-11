@@ -9416,6 +9416,7 @@ def init_db():
         _add_column('books', 'total_volumes INTEGER DEFAULT 10')
         _add_column('books', "novel_styles TEXT DEFAULT '[]'")
         _add_column('templates', "source_json TEXT DEFAULT '{}'")
+        _add_column('idea_cards', "analysis_ids TEXT DEFAULT '[]'")
         _add_column('book_bible', 'total_volumes INTEGER DEFAULT 10')
         _add_column('book_bible', "novel_styles TEXT DEFAULT '[]'")
         # Migration P1-5: 章节审计-修订闭环快照（修复保存章节 500 错误：老库缺此列）

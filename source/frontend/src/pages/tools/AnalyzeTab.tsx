@@ -242,22 +242,7 @@ export default function AnalyzeTab({ books, selectedBookId = '', rankBook = null
 
   async function handleSaveToLibrary() {
     const id = await ensureSavedAnalysis();
-    if (id) alert('已存入资料库·拆书档案。可在工具页「资料库」查看，并一键生成拆书模板。');
-  }
-
-  async function handleGenTemplate() {
-    const id = await ensureSavedAnalysis();
-    if (!id) return;
-    const name = prompt('拆书模板名称：', `${rankBook?.bookTitle || '拆书'}·拆书模板`);
-    if (name === null) return;
-    setLibBusy('tpl');
-    try {
-      const t = await api.analysisToTemplate(id, name.trim() || undefined);
-      alert(`已生成拆书模板：${t.name}\n可在「资料库·拆书模板」查看，或在新建作品时选用。`);
-    } catch (e: any) {
-      alert('生成模板失败: ' + e.message);
-    }
-    setLibBusy('');
+    if (id) alert('已存入资料库·拆书档案。可在工具页「资料库」查看，并到创意工坊做换元创作。');
   }
 
   return (
@@ -446,9 +431,6 @@ export default function AnalyzeTab({ books, selectedBookId = '', rankBook = null
                 <Icon name="check-circle" size={14} /> 已存库
               </button>
             )}
-            <button className="btn-secondary" disabled={!!libBusy} onClick={handleGenTemplate}>
-              <Icon name="clipboard" size={14} /> {libBusy === 'tpl' ? '生成中…' : '生模'}
-            </button>
             <button className="btn-secondary" onClick={() => { setSyncBookId(prev => prev || selectedBookId || ''); setShowSyncModal(true); }} style={{borderColor:'var(--accent)',color:'var(--accent)'}}>
               <Icon name="clipboard" size={14} /> 同步
             </button>

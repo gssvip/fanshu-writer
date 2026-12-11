@@ -272,74 +272,67 @@ _IDEA_SYSTEM_PROMPT = """你是资深网文创意策划师，服务于番茄小�
   "risk_note": "风险说明（如有）"
 }
 
-注意：chapter_design 必须为模板的每一个节拍节点各输出一项（不许合并、不许简化后几章），每项都要有全新事件设计。"""
+注意：chapter_design 必须为所选档案的每一个节拍节点各输出一项（不许合并、不许简化后几章），每项都要有全新事件设计。"""
 
 
 @library_bp.route('/api/library/ideas/generate', methods=['POST'])
 @login_required
 def generate_idea():
-    from app import (Template, BookAnalysis, _call_llm)
+    from app import (BookAnalysis, _call_llm)
 
     data = request.json or {}
-    template_id = (data.get('template_id') or '').strip()
-    analysis_id = (data.get('analysis_id') or '').strip()
+    analysis_ids = [str(x) for x in (data.get('analysis_ids') or []) if x]
+    if not analysis_ids and data.get('analysis_id'):
+        analysis_ids = [str(data['analysis_id'])]
     brief = (data.get('brief') or '').strip()
 
-    template = Template.query.get(template_id) if template_id else None
-    analysis = None
-    if analysis_id:
-        analysis = BookAnalysis.query.filter_by(id=analysis_id, user_id=request.current_user_id).first()
-    if not template and not analysis:
-        return jsonify({'error': '请至少选择一个拆书模板或拆书档案'}), 400
+    analyses = []
+    if analysis_ids:
+        analyses = BookAnalysis.query.filter(
+            BookAnalysis.id.in_(analysis_ids),
+            BookAnalysis.user_id == request.current_user_id,
+        ).all()
+    if not analyses:
+        return jsonify({'error': '请至少选择一本拆书档案'}), 400
 
-    source_label = ''
-    analysis_ctx = ''
-    if analysis:
-        result = json.loads(analysis.result_json or '{}')
-        source_label = analysis.source_label or analysis.title or ''
-        parts = [f'对标书：《{analysis.title or "未命名"}》']
-        for key, label in (('logline', '对标故事核'), ('core_conflict', '对标核心冲突'),
-                           ('golden_finger', '对标金手指'), ('market_position', '市场定位'),
-                           ('strengths', '对标优势'), ('weaknesses', '对标短板')):
+    # 每本档案提炼：骨架节拍 + 金手指 + 套路，作为融合素材
+    archive_blocks = []
+    for a in analyses:
+        result = json.loads(a.result_json or '{}')
+        beats = _build_beat_titles(result)[:24]
+        head = f'— 档案《{a.title or "未命名"}》'
+        if a.source_label:
+            head += f'（{a.source_label}）'
+        parts = [head]
+        for key, label, lim in (('logline', '故事核', 200), ('core_conflict', '核心矛盾', 160),
+                                ('golden_finger', '金手指', 220), ('replicable_template', '可复用套路', 500),
+                                ('learnable_points', '可学点', 300)):
             txt = _text_from(result.get(key))
             if txt:
-                parts.append(f'{label}：{txt[:600]}')
-        chars = result.get('characters')
-        if chars:
-            parts.append(f'对标人物（仅供避开）：{_text_from(chars)[:400]}')
-        analysis_ctx = '\n'.join(parts)
+                parts.append(f'{label}：{txt[:lim]}')
+        if beats:
+            parts.append('结构骨架（节拍）：' + ' / '.join(beats))
+        archive_blocks.append('\n'.join(parts))
 
-    if template:
-        structure_titles = [s.get('title', '') for s in (template.structure or []) if isinstance(s, dict)]
-        tpl_prompts = template.prompts or {}
-        skeleton_src = '拆书模板'
-    else:
-        # 未选模板时，直接从拆书档案提炼节拍骨架（档案自带剧情节拍）
-        a_result = json.loads(analysis.result_json or '{}')
-        structure_titles = _build_beat_titles(a_result)[:24]
-        tpl_prompts = {
-            'replicable_template': _text_from(a_result.get('replicable_template'))[:600],
-            'learnable_points': _text_from(a_result.get('learnable_points'))[:400],
-        }
-        skeleton_src = '拆书档案'
-    template_ctx = '\n'.join([
-        f'【结构骨架】（{len(structure_titles)} 个节拍节点）：' + ' / '.join(structure_titles[:24]),
-        f'【可复制套路】{str(tpl_prompts.get("replicable_template", ""))[:600]}',
-        f'【可学点】{str(tpl_prompts.get("learnable_points", ""))[:400]}',
-    ])
+    source_label = ' + '.join(f'《{a.title or "未命名"}》' for a in analyses)[:280]
+    fusion_note = ''
+    if len(analyses) > 1:
+        fusion_note = ('\n本任务为多本档案融合创作：从每本各取其可沿用的功能与节奏'
+                       '（如某本的节奏与爽点配比、某本的金手指机制类型、某本的人物关系模式），'
+                       '重新组合成一套全新且自洽的整体；不得整体复刻其中任何一本。'
+                       'difference_check 需逐本对照，aspect 写成「《书名》·维度」。')
 
+    archives_joined = '\n'.join(archive_blocks)
     system_prompt = f"""{_IDEA_SYSTEM_PROMPT}
-
-{f'【对标书信息】（仅供差异化参照，禁止复刻）\n{analysis_ctx}' if analysis_ctx else '（未关联拆书档案，请在 difference_check 中以同题材常见套路为基准说明差异）'}
-
-【结构骨架（可沿用的节拍套路，来源：{skeleton_src}）】
-{template_ctx}
+{fusion_note}
+【对标拆书档案（{len(analyses)} 本，仅供学习套路与差异对照，禁止复刻任何一本的具体表达）】
+{archives_joined}
 
 {f'【用户补充方向】{brief}' if brief else ''}"""
 
     messages = [
         {'role': 'system', 'content': system_prompt.strip()},
-        {'role': 'user', 'content': '请基于拆书模板的结构骨架，再创作一个通过防抄袭红线的全新小说创意。'},
+        {'role': 'user', 'content': '请基于以上拆书档案，用换元法再创作一个通过防抄袭红线的全新小说创意。'},
     ]
     content, error = _call_llm(messages, max_tokens=7000, temperature=0.9,
                                task_type='creation', scene_label='library_idea_generate')
@@ -365,7 +358,10 @@ def generate_idea():
         'plagiarism_risk': payload.get('plagiarism_risk') or 'unknown',
         'risk_note': payload.get('risk_note') or '',
         'source_label': source_label,
+        'analysis_ids': [a.id for a in analyses],
+        'analysis_titles': [a.title for a in analyses],
     })
+
 
 
 @library_bp.route('/api/library/ideas', methods=['GET'])
@@ -392,6 +388,7 @@ def save_idea():
         diff_json=json.dumps(data.get('diff') or [], ensure_ascii=False),
         template_id=(data.get('template_id') or '')[:36],
         analysis_id=(data.get('analysis_id') or '')[:36],
+        analysis_ids=json.dumps([str(x) for x in (data.get('analysis_ids') or []) if x][:10], ensure_ascii=False),
         source_label=(data.get('source_label') or '')[:300],
     )
     db.session.add(row)
@@ -418,7 +415,7 @@ def delete_idea(idea_id):
 @library_bp.route('/api/library/ideas/<idea_id>/create-book', methods=['POST'])
 @login_required
 def create_book_from_idea(idea_id):
-    from app import db, Book, BookBible, Template, IdeaCard
+    from app import db, Book, BookBible, Template, IdeaCard, BookAnalysis
 
     row = IdeaCard.query.filter_by(id=idea_id, user_id=request.current_user_id).first()
     if not row:
@@ -429,6 +426,12 @@ def create_book_from_idea(idea_id):
     template = Template.query.get(row.template_id) if row.template_id else None
     structure_titles = [s.get('title', '') for s in (template.structure or []) if isinstance(s, dict)] if template else []
     tpl_name = template.name if template else ''
+    analysis_ids = json.loads(row.analysis_ids or '[]') or ([row.analysis_id] if row.analysis_id else [])
+    analyses = BookAnalysis.query.filter(BookAnalysis.id.in_(analysis_ids)).all() if analysis_ids else []
+    if not structure_titles and analyses:
+        # 无模板时直接从（首本）档案提炼节拍骨架
+        structure_titles = _build_beat_titles(json.loads(analyses[0].result_json or '{}'))[:24]
+    skeleton_src = tpl_name or '、'.join(f'《{a.title or "未命名"}》' for a in analyses)
 
     logline = (idea.get('logline') or row.title or '未命名创意')
     selling = idea.get('selling_points') or []
@@ -457,7 +460,7 @@ def create_book_from_idea(idea_id):
         for c in chapter_design
     )
     plot_text = '\n'.join(filter(None, [
-        f'【结构骨架】（来自拆书模板「{tpl_name}」，写作时沿用节拍节奏）：\n' + ' / '.join(structure_titles[:24]) if structure_titles else '',
+        f'【结构骨架】（来源：{skeleton_src}，写作时沿用节拍节奏）：\n' + ' / '.join(structure_titles[:24]) if structure_titles else '',
         f'【剧情设定】{idea.get("plot_design") or ""}',
         f'【章节设定】（每个节拍的换元事件设计，正文按此展开）：\n{chapter_text}' if chapter_text else '',
         f'【前5章骨架】\n{idea.get("outline_sketch") or ""}',
@@ -471,7 +474,8 @@ def create_book_from_idea(idea_id):
         'source_label': row.source_label,
         'template_id': row.template_id,
         'template_name': tpl_name,
-        'analysis_id': row.analysis_id,
+        'analysis_ids': analysis_ids,
+        'analysis_titles': [a.title for a in analyses],
         'golden_finger': gf,
         'chapter_design': chapter_design,
         'diff': diff,
@@ -491,7 +495,7 @@ def create_book_from_idea(idea_id):
     db.session.flush()
 
     bb = BookBible(book_id=book.id, concept=concept_text, plot_design=plot_text,
-                   generated_summary=f'本作品由拆书模板「{tpl_name}」+ 差异化创意生成。' if tpl_name else '')
+                   generated_summary=f'本作品由拆书档案{skeleton_src}换元再创作生成。' if skeleton_src else '')
     db.session.add(bb)
 
     row.book_id = book.id

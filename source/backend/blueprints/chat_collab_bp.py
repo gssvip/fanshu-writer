@@ -184,10 +184,13 @@ def _format_concept_pack(book) -> str:
         pack = meta.get('concept_pack') if isinstance(meta, dict) else None
         if not isinstance(pack, dict) or not pack:
             return ''
-        lines = ['【创作来源·对标再创作】本作品由「拆书模板 + 差异化换元创意」生成：']
+        lines = ['【创作来源·对标再创作】本作品由「拆书档案 + 换元创意」生成：']
         if pack.get('source_label'):
             lines.append(f'· 对标来源：{pack["source_label"]}')
-        if pack.get('template_name'):
+        atitles = [t for t in (pack.get('analysis_titles') or []) if t]
+        if atitles:
+            lines.append(f'· 结构骨架：拆书档案 {"、".join(atitles)}（正文生成沿用其节拍节奏，但不得复刻原书表达）')
+        elif pack.get('template_name'):
             lines.append(f'· 结构骨架：拆书模板「{pack["template_name"]}」（正文生成沿用其节拍节奏）')
         gf = pack.get('golden_finger') if isinstance(pack.get('golden_finger'), dict) else {}
         if gf:

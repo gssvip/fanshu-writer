@@ -244,9 +244,9 @@ export const api = {
   analysisToTemplate: (id: string, name?: string) =>
     request<Template>(`/library/analyses/${id}/to-template`, { method: 'POST', body: JSON.stringify({ name }) }),
   listIdeaCards: () => request<IdeaCard[]>('/library/ideas'),
-  generateIdea: (data: { template_id: string; analysis_id?: string; brief?: string }) =>
+  generateIdea: (data: { analysis_ids: string[]; brief?: string }) =>
     request<IdeaGenerateResult>('/library/ideas/generate', { method: 'POST', body: JSON.stringify(data) }, undefined, 180000),
-  saveIdeaCard: (data: { title: string; idea: any; diff?: any[]; template_id?: string; analysis_id?: string; source_label?: string }) =>
+  saveIdeaCard: (data: { title: string; idea: any; diff?: any[]; analysis_ids?: string[]; source_label?: string }) =>
     request<IdeaCard>('/library/ideas', { method: 'POST', body: JSON.stringify(data) }),
   updateIdeaCard: (id: string, data: { title?: string; idea?: any }) =>
     request<IdeaCard>(`/library/ideas/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
